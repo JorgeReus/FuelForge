@@ -14,6 +14,14 @@ gradle :composeApp:assembleDebug
 
 Set `ANDROID_HOME` to an installed Android SDK if it is not at `~/.android/sdk`.
 
+## Tests
+
+Run the common and Android unit tests with:
+
+```sh
+gradle :composeApp:allTests
+```
+
 ## iOS
 
 Open the iOS host in Xcode on macOS. iOS compilation and signing require macOS/Xcode.
