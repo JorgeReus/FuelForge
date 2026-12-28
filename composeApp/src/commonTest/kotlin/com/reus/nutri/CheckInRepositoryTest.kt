@@ -6,7 +6,12 @@ import kotlin.test.assertEquals
 class CheckInRepositoryTest {
     @Test
     fun repositoryPrefillDelegatesToHealthMerge() {
-        val repository = CheckInRepository({}, { _, _ -> SyncResult.Synced }, { 0L }, { null })
+        val repository = CheckInRepository(
+            { RemoteFetchResult.NotFound }, { _, _ -> SyncResult.Synced }, { 0L }, { null },
+            database = com.reus.nutri.db.NutriDatabase(
+                app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver(app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver.IN_MEMORY),
+            ),
+        )
 
         assertEquals(72400, repository.prefillFromHealth(
             DailyCheckIn("id", "2026-09-20"),

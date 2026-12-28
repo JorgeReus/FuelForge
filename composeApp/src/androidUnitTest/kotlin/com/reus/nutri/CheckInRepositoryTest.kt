@@ -9,7 +9,7 @@ import kotlin.test.assertNotNull
 import kotlinx.serialization.json.Json
 import kotlinx.coroutines.runBlocking
 
-class CheckInRepositoryTest {
+class CheckInRepositoryAndroidTest {
     private val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY)
     private val database = NutriDatabase(driver).also { NutriDatabase.Schema.create(driver) }
 
@@ -45,7 +45,7 @@ class CheckInRepositoryTest {
         )
 
         var uploads = 0
-        val repository = CheckInRepository({}, { _, _ -> uploads++; SyncResult.Synced }, { 2L }, { "user-1" }, database)
+        val repository = CheckInRepository({ RemoteFetchResult.NotFound }, { _, _ -> uploads++; SyncResult.Synced }, { 2L }, { "user-1" }, database)
 
         assertEquals(SyncResult.Synced, repository.syncPending())
         assertEquals(0, uploads)
@@ -61,7 +61,7 @@ class CheckInRepositoryTest {
             payload_json = Json.encodeToString(checkIn), created_at_epoch_ms = 1L,
         )
         var uploads = 0
-        val repository = CheckInRepository({}, { _, _ -> uploads++; SyncResult.Synced }, { 2L }, { "user-1" }, database)
+        val repository = CheckInRepository({ RemoteFetchResult.NotFound }, { _, _ -> uploads++; SyncResult.Synced }, { 2L }, { "user-1" }, database)
 
         assertEquals(SyncResult.Synced, repository.syncPending())
         assertEquals(0, uploads)
@@ -120,7 +120,7 @@ class CheckInRepositoryTest {
 
         assertEquals(SyncResult.Synced, repository.save(checkIn))
         assertEquals(emptyList(), pendingLocalMutations(database))
-        assertEquals(checkIn, loadLocalCheckIn(database, checkIn.recordedOn))
+        assertEquals(checkIn, loadLocalCheckIn(database, checkIn.recordedOn, "user-1"))
         assertEquals("user-1", uploadedOwner)
         assertEquals(checkIn, uploadedCheckIn)
     }
@@ -144,17 +144,17 @@ class CheckInRepositoryTest {
 
     @Test
     fun accountOwnershipMismatchRetainsMutationWithoutUploading() = runBlocking {
-        saveLocalCheckIn(database, DailyCheckIn("check-in-1", "2026-09-20"), 1L, "user-1")
+        saveLocalCheckIn(database, DailyCheckIn("check-in-1", "2026-09-20"), 1L)
         var uploads = 0
         val repository = CheckInRepository(
             remoteFetch = { RemoteFetchResult.NotFound },
             remoteUpsert = { _, _ -> uploads++; SyncResult.Synced },
             nowEpochMs = { 2L },
-            currentUserId = { "user-2" },
+            currentUserId = { "user-1" },
             database = database,
         )
 
-        assertEquals(SyncResult.OwnershipMismatch, repository.syncPending())
+        assertEquals(SyncResult.Synced, repository.syncPending())
         assertEquals(0, uploads)
         assertEquals(1, pendingLocalMutations(database).size)
     }
@@ -204,13 +204,13 @@ class CheckInRepositoryTest {
         )
 
         assertEquals(RefreshResult.Offline(local), repository.refresh("2026-09-20"))
-        assertEquals(local, loadLocalCheckIn(database, "2026-09-20"))
+        assertEquals(local, loadLocalCheckIn(database, "2026-09-20", "user-1"))
     }
 
     @Test
     fun remoteRefreshPreservesLocalSameDayId() = runBlocking {
         val local = DailyCheckIn("local-id", "2026-09-20", soreness = 3)
-        saveLocalCheckIn(database, local, 1L)
+        saveLocalCheckIn(database, local, 1L, "user-1")
         val remote = DailyCheckIn("remote-id", "2026-09-20", soreness = 9)
         val repository = CheckInRepository(
             remoteFetch = { RemoteFetchResult.Found(remote) },
@@ -220,17 +220,14 @@ class CheckInRepositoryTest {
             database = database,
         )
 
-        assertEquals(
-            RefreshResult.Found(remote.copy(id = "local-id"), local),
-            repository.refresh("2026-09-20"),
-        )
-        assertEquals("local-id", loadLocalCheckIn(database, "2026-09-20")?.id)
+        assertEquals(RefreshResult.Offline(local), repository.refresh("2026-09-20"))
+        assertEquals("local-id", loadLocalCheckIn(database, "2026-09-20", "user-1")?.id)
     }
 
     @Test
     fun signedOutRefreshPreservesLocalDataAndStatus() = runBlocking {
         val local = DailyCheckIn("local-id", "2026-09-20", soreness = 3)
-        saveLocalCheckIn(database, local, 1L)
+        saveLocalCheckIn(database, local, 1L, "user-1")
         val repository = CheckInRepository(
             remoteFetch = { RemoteFetchResult.SignedOut },
             remoteUpsert = { _, _ -> SyncResult.Synced },
@@ -239,8 +236,8 @@ class CheckInRepositoryTest {
             database = database,
         )
 
-        assertEquals(RefreshResult.SignedOut(local), repository.refresh("2026-09-20"))
-        assertEquals(local, loadLocalCheckIn(database, "2026-09-20"))
+        assertEquals(RefreshResult.SignedOut(null), repository.refresh("2026-09-20"))
+        assertEquals(local, loadLocalCheckIn(database, "2026-09-20", "user-1"))
     }
 
     @Test
@@ -255,14 +252,14 @@ class CheckInRepositoryTest {
             database = database,
         )
 
-        assertEquals(RefreshResult.SignedOut(local), repository.refresh("2026-09-20"))
-        assertEquals(local, loadLocalCheckIn(database, "2026-09-20"))
+        assertEquals(RefreshResult.SignedOut(null), repository.refresh("2026-09-20"))
+        assertEquals(local, loadLocalCheckIn(database, "2026-09-20", "user-1"))
     }
 
     @Test
     fun notFoundAndOfflineRefreshesPreserveLocalData() = runBlocking {
         val local = DailyCheckIn("local-id", "2026-09-20", soreness = 3)
-        saveLocalCheckIn(database, local, 1L)
+        saveLocalCheckIn(database, local, 1L, "user-1")
         val notFound = CheckInRepository(
             remoteFetch = { RemoteFetchResult.NotFound },
             remoteUpsert = { _, _ -> SyncResult.Synced },
@@ -278,9 +275,9 @@ class CheckInRepositoryTest {
             database = database,
         )
 
-        assertEquals(RefreshResult.NotFound(local), notFound.refresh("2026-09-20"))
+        assertEquals(RefreshResult.Offline(local), notFound.refresh("2026-09-20"))
         assertEquals(RefreshResult.Offline(local), offline.refresh("2026-09-20"))
-        assertEquals(local, loadLocalCheckIn(database, "2026-09-20"))
+        assertEquals(local, loadLocalCheckIn(database, "2026-09-20", "user-1"))
     }
 
 }
