@@ -43,6 +43,41 @@ data class PatientCheckInScheduleDto(
     val anchor_date: String = "",
 )
 @Serializable
+data class CoachCheckInScheduleDto(
+    val coach_id: String,
+    val name: String = "Default check-in schedule",
+    val frequency: String = "daily",
+    val interval_weeks: Int = 1,
+    val weekday: Int? = null,
+    val local_time: String = "09:00:00",
+    val timezone: String = "UTC",
+    val anchor_date: String,
+)
+
+@Serializable
+data class PatientCheckInScheduleOverrideDto(
+    val coach_id: String,
+    val patient_id: String,
+    val frequency_override: String? = null,
+    val interval_weeks_override: Int? = null,
+    val weekday_override: Int? = null,
+    val local_time_override: String? = null,
+    val timezone_override: String? = null,
+    val anchor_date_override: String? = null,
+)
+
+data class EffectiveCheckInSchedule(
+    val coachId: String,
+    val patientId: String,
+    val name: String,
+    val frequency: String,
+    val intervalWeeks: Int,
+    val weekday: Int?,
+    val localTime: String,
+    val timezone: String,
+    val anchorDate: String,
+)
+@Serializable
 private data class ProfileDto(
     val display_name: String = "",
     val role: String? = null,
@@ -67,6 +102,60 @@ suspend fun fetchPatientCheckInSchedule(): PatientCheckInScheduleDto? {
         }.decodeList<PatientCheckInScheduleDto>().firstOrNull()
     }.getOrNull()
 }
+
+suspend fun fetchCoachCheckInSchedule(): CoachCheckInScheduleDto? {
+    val coachId = supabase.auth.currentUserOrNull()?.id ?: return null
+    return runCatching {
+        supabase.from("coach_check_in_schedules").select {
+            filter { eq("coach_id", coachId) }
+        }.decodeList<CoachCheckInScheduleDto>().firstOrNull()
+    }.getOrNull()
+}
+
+suspend fun upsertCoachCheckInSchedule(schedule: CoachCheckInScheduleDto): Boolean {
+    val userId = supabase.auth.currentUserOrNull()?.id ?: return false
+    if (schedule.coach_id != userId || !validSchedule(schedule.frequency, schedule.interval_weeks, schedule.weekday, schedule.local_time, schedule.timezone, schedule.anchor_date)) return false
+    return runCatching {
+        supabase.from("coach_check_in_schedules").upsert(schedule) { onConflict = "coach_id" }
+        true
+    }.getOrDefault(false)
+}
+
+suspend fun fetchEffectiveCheckInSchedule(): EffectiveCheckInSchedule? {
+    val patientId = supabase.auth.currentUserOrNull()?.id ?: return null
+    return runCatching {
+        val links = supabase.from("coach_patients").select {
+            filter { eq("patient_id", patientId); eq("status", "active") }
+        }.decodeList<CoachPatientLinkDto>()
+        for (link in links) {
+            val base = supabase.from("coach_check_in_schedules").select {
+                filter { eq("coach_id", link.coach_id) }
+            }.decodeList<CoachCheckInScheduleDto>().firstOrNull() ?: continue
+            val override = supabase.from("patient_check_in_schedule_settings").select {
+                filter { eq("coach_id", link.coach_id); eq("patient_id", patientId) }
+            }.decodeList<PatientCheckInScheduleOverrideDto>().firstOrNull()
+            return@runCatching EffectiveCheckInSchedule(
+                link.coach_id, patientId, base.name,
+                override?.frequency_override ?: base.frequency,
+                override?.interval_weeks_override ?: base.interval_weeks,
+                override?.weekday_override ?: base.weekday,
+                override?.local_time_override ?: base.local_time,
+                override?.timezone_override ?: base.timezone,
+                override?.anchor_date_override ?: base.anchor_date,
+            )
+        }
+        null
+    }.getOrNull()
+}
+
+private fun validSchedule(frequency: String, intervalWeeks: Int, weekday: Int?, time: String, timezone: String, anchorDate: String): Boolean =
+    frequency in setOf("daily", "weekly", "every_n_weeks") && intervalWeeks > 0 &&
+        (if (frequency == "daily") weekday == null else weekday in 1..7) &&
+        time.matches(Regex("([01]\\d|2[0-3]):[0-5]\\d(:[0-5]\\d)?")) && timezone.isNotBlank() &&
+        anchorDate.matches(Regex("\\d{4}-\\d{2}-\\d{2}"))
+
+@Serializable
+private data class CoachPatientLinkDto(val coach_id: String, val patient_id: String)
 
 /** Loads the display name for the currently authenticated user. */
 suspend fun fetchCurrentProfile(): CurrentUserProfile? {

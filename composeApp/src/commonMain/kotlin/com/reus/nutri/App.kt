@@ -163,6 +163,7 @@ private fun NutriApp(displayName: String, role: ProfileRole?) {
         when (page) {
             1 -> MealsDiet(pad, displayName)
             2 -> WorkoutScreen(pad)
+            3 -> if (role == ProfileRole.Trainer) CoachCheckInScheduleScreen(pad) else Dashboard(pad, displayName)
             else -> Dashboard(pad, displayName)
         }
     }
@@ -182,10 +183,12 @@ private sealed interface AppRoute {
     var checkIn by remember { mutableStateOf<DailyCheckIn?>(null) }
     var checkInStatus by remember { mutableStateOf<String?>(null) }
     var checkInHistory by remember { mutableStateOf<List<DailyCheckIn>?>(null) }
+    var effectiveSchedule by remember { mutableStateOf<EffectiveCheckInSchedule?>(null) }
     val checkInRepository = remember { createCheckInRepository() }
     val signedIn = supabase.auth.currentUserOrNull() != null
     LaunchedEffect(signedIn) {
         checkInHistory = if (signedIn) fetchRecentCheckIns() else emptyList()
+        effectiveSchedule = if (signedIn) fetchEffectiveCheckInSchedule() else null
         if (signedIn) {
             when (val result = checkInRepository.refresh(today)) {
                 is RefreshResult.Found -> { checkIn = result.checkIn; checkInStatus = "Synced" }
@@ -197,7 +200,7 @@ private sealed interface AppRoute {
     }
     LazyColumn(Modifier.padding(pad).padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { Spacer(Modifier.height(4.dp)); Text("Progress, $displayName", color = Ink, fontSize = 24.sp, fontWeight = FontWeight.Bold); CoachBanner() }
-        item { DailyCheckInCard(checkIn, signedIn, checkInStatus) { if (signedIn) showCheckIn = true } }
+        item { DailyCheckInCard(checkIn, signedIn, checkInStatus, effectiveSchedule) { if (signedIn) showCheckIn = true } }
         item { CheckInTrends(checkInHistory) }
         item { Row(Modifier.fillMaxWidth().background(Color(0xFF131B2E), RoundedCornerShape(12.dp)).padding(12.dp), verticalAlignment = Alignment.CenterVertically) { Surface(color = Green, shape = CircleShape, modifier = Modifier.size(44.dp)) { Icon(Icons.Default.Person, null, tint = Color(0xFF003915), modifier = Modifier.padding(10.dp)) }; Spacer(Modifier.width(10.dp)); Column(Modifier.weight(1f)) { Text("Sync with Coach", color = Ink, fontWeight = FontWeight.Bold); Text("Marcus is reviewing today's metrics", color = Muted, fontSize = 12.sp) }; Button({}) { Text("PING") } } }
         item { Spacer(Modifier.height(8.dp)) }
@@ -521,17 +524,25 @@ private fun categoryColor(category: String): Color = when (category) {
     "legumes" -> Ink
     else -> Muted
 }
-@Composable private fun DailyCheckInCard(checkIn: DailyCheckIn?, signedIn: Boolean, status: String?, onOpen: () -> Unit) {
+@Composable private fun DailyCheckInCard(checkIn: DailyCheckIn?, signedIn: Boolean, status: String?, schedule: EffectiveCheckInSchedule?, onOpen: () -> Unit) {
 
     Card(colors = CardDefaults.cardColors(Card), shape = RoundedCornerShape(14.dp)) {
         Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Daily check-in", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text(schedule?.name ?: "Daily check-in", color = Ink, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Text(
                     when { !signedIn -> "Sign in required"; checkIn == null -> "Take today's check-in"; else -> checkInSummary(checkIn) },
                     color = if (!signedIn) Amber else Muted,
                     fontSize = 12.sp,
                 )
+                schedule?.let { s ->
+                    val cadence = when (s.frequency) {
+                        "daily" -> "Daily"
+                        "weekly" -> "Every ${weekdayName(s.weekday ?: 1)}"
+                        else -> "Every ${s.intervalWeeks} weeks on ${weekdayName(s.weekday ?: 1)}"
+                    }
+                    Text("$cadence · ${s.localTime.take(5)} ${s.timezone}", color = Muted, fontSize = 11.sp)
+                }
                 status?.let { Text(it, color = if (it.contains("pending") || it == "Offline") Amber else Green, fontSize = 11.sp) }
             }
             if (checkIn != null) {
@@ -545,6 +556,8 @@ private fun categoryColor(category: String): Color = when (category) {
         }
     }
 }
+
+private fun weekdayName(day: Int): String = listOf("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday").getOrElse(day - 1) { "Monday" }
 
 @Composable
 private fun CheckInTrends(history: List<DailyCheckIn>?) {
